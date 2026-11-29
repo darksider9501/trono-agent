@@ -347,10 +347,26 @@ async function spendSkillPoints(g, hero) {
     if (!key) continue;
     const level = Number(attr('level') || 0);
     const max = Number(attr('max-level') || 10);
-    if (level < 1 || level >= max) continue;
+    if (level >= max) continue;
+    const kind = (attr('kind') || '').toUpperCase();
+    const type = (attr('type-label') || '').toLowerCase();
     const power = Number(attr('power') || 0) / 100;
     const next = Number(attr('next-power') || 0) / 100;
-    if (!(next > power)) continue;
+    // The game never gives a new hero a learned skill: every card starts at
+    // level 0 and the first point UNLOCKS it through this same endpoint (the
+    // page JS POSTs {skill_key} to data-api either way). The old filter
+    // `level < 1` therefore left Salgrar with 12 unspendable points, skill:null,
+    // zero simulated damage and "no winnable target" forever.
+    //
+    // Unlock ONLY direct damage skills. Healing/control/passive skills are not
+    // modelled by the simulator, so ranking them would spend a point on a lie.
+    if (level === 0) {
+      if (kind !== 'ACTIVA') continue;
+      if (!/daño|da\xf1o|damage/.test(type)) continue;
+      if (!(next > 0)) continue;
+    } else if (!(next > power)) {
+      continue;
+    }
     const burn = /Quemadura: ([\d.]+)%/.exec(attr('description') || '');
     cards.push({
       key,
