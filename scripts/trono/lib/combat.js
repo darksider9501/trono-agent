@@ -38,8 +38,55 @@ const ENCOUNTERS = {
 
 const PRACTICE = { locationId: 62, enemyId: 133 };
 
-/** Skills land in this order of preference: cheap sustained damage first. */
+/**
+ * Legacy preference order, kept only as a tie-breaker.
+ *
+ * It used to be the ONLY way a skill was recognised, which broke the day the
+ * roster was replaced: Salgrar (druid) does not carry any of these five keys, so
+ * `known` stayed null, the simulator saw zero skill damage, and every target
+ * looked like a loss. The list is now a hint, not a requirement — see
+ * `pickLearnedSkill`, which reads whatever the hero actually owns.
+ */
 const SKILL_PRIORITY = ['wildfire_bolt', 'solar_bloom', 'beast_ember', 'ember_roots', 'cinder_storm'];
+
+/**
+ * Choose the skill the simulator should model, from the hero's real cards.
+ *
+ * The simulator can only reason about direct damage: healing, control and
+ * passives have no `power` and would model as zero. So the candidate set is
+ * "ACTIVA + damage + power > 0", already learned (level >= 1).
+ *
+ * `SKILL_PRIORITY` only decides between equals, so a roster change can never
+ * leave the hero with an unmodelled skill again.
+ */
+function pickLearnedSkill(html, ranks) {
+  const candidates = [];
+  for (const key of Object.keys(ranks)) {
+    if (!(ranks[key] > 0)) continue;
+    const block = cardBlock(html, key);
+    if (!block) continue;
+    const attr = (n) => {
+      const m = new RegExp(`data-skill-${n}="([^"]*)"`).exec(block);
+      return m ? m[1] : null;
+    };
+    if ((attr('kind') || '').toUpperCase() !== 'ACTIVA') continue;
+    if (!/daño|da\xf1o|damage/i.test(attr('type-label') || '')) continue;
+    const power = Number(attr('power') || 0);
+    if (!(power > 0)) continue;
+    const legacy = SKILL_PRIORITY.indexOf(key);
+    candidates.push({ key, power, legacy: legacy < 0 ? SKILL_PRIORITY.length : legacy });
+  }
+  if (!candidates.length) return null;
+  candidates.sort((a, b) => b.power - a.power || a.legacy - b.legacy);
+  return candidates[0].key;
+}
+
+/** The raw `<button ...>` attributes for one skill card, or null. */
+function cardBlock(html, key) {
+  const re = new RegExp(`data-skill-key="${key}"([^>]*)`, 'i');
+  const m = re.exec(html);
+  return m ? m[1] : null;
+}
 
 const uuid = () => {
   const h = () => Math.floor(Math.random() * 0x100000000).toString(16).padStart(8, '0');
@@ -133,7 +180,10 @@ async function readHero(g) {
     }
   }
 
-  const known = SKILL_PRIORITY.find((k) => (ranks[k] || 0) > 0) || null;
+  // Ask the hero's own page which skill to model. The old code searched a fixed
+  // list of the previous druid's keys, so a roster change silently produced
+  // `skill: null` and a simulator that could not see a single point of damage.
+  const known = pickLearnedSkill(skillsPage.html, ranks);
   const skillMeta = known ? readSkillMeta(skillsPage.html, known) : null;
 
   return {
@@ -240,6 +290,26 @@ function rankTargets(hero, enemies = ENCOUNTERS) {
     return b.goldPerDay - a.goldPerDay || b.goldPerHp - a.goldPerHp;
   });
   return rows;
+}
+
+/**
+ * One line per target explaining WHY it is not fightable.
+ *
+ * `runner.js` used to log a bare "no winnable target with current stats" and
+ * stop there, which is the single most expensive omission in this codebase: the
+ * three barriers (model says loss, lost every measurement, evidence missing)
+ * need completely different fixes, and the log could not tell them apart.
+ */
+function explainRanking(rows, hero) {
+  if (!rows.length) return 'ranking is empty';
+  return rows
+    .map((r) => {
+      const cost = Math.round(r.hpCostWorst ?? r.hpCost ?? 0);
+      const why = r.win ? (r.coolingDown ? 'cooling down' : 'WIN') : (r.blockedBy || 'model says loss');
+      const trust = r.trust ? `/${r.trust}` : '';
+      return `${r.key} lv${r.level}: ${why}${trust} cost=${cost}hp (sim ${Math.round(r.hpCostSimulated ?? 0)})`;
+    })
+    .join(' | ');
 }
 
 /** Fresh CSRF for the combat API, read from the combat page itself. */
@@ -428,6 +498,8 @@ module.exports = {
   simulateFight,
   readHero,
   rankTargets,
+  explainRanking,
+  pickLearnedSkill,
   combatCsrf,
   abandonCombat,
   fight,

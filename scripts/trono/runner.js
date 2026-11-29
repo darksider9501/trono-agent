@@ -21,7 +21,7 @@
 const fs = require('fs');
 const path = require('path');
 const { Game, sleep, DEFAULT_PORT: CDP_PORT } = require('./lib/game');
-const { readHero, rankTargets, fight, combatCsrf, abandonCombat, ENCOUNTERS } = require('./lib/combat');
+const { readHero, rankTargets, explainRanking, fight, combatCsrf, abandonCombat, ENCOUNTERS } = require('./lib/combat');
 const dailies = require('./lib/dailies');
 const talents = require('./lib/talents');
 const craft = require('./lib/craft');
@@ -352,12 +352,12 @@ async function spendSkillPoints(g, hero) {
     const type = (attr('type-label') || '').toLowerCase();
     const power = Number(attr('power') || 0) / 100;
     const next = Number(attr('next-power') || 0) / 100;
-    // The game never gives a new hero a learned skill: every card starts at
-    // level 0 and the first point UNLOCKS it through this same endpoint (the
-    // page JS POSTs {skill_key} to data-api either way). The old filter
-    // `level < 1` therefore left Salgrar with 12 unspendable points, skill:null,
-    // zero simulated damage and "no winnable target" forever.
-    //
+    // The server already computed which cards can actually be bought right now.
+    // Trust it: a level-25 ultimate may have the biggest `power` of all, but
+    // POSTing it at level 12 only earns "La habilidad definitiva se aprende en
+    // nivel 25" and burns a request. `can-upgrade=1` also covers unlocks from
+    // level 0, so it replaces the old `level < 1` filter without guessing.
+    if (attr('can-upgrade') !== '1') continue;
     // Unlock ONLY direct damage skills. Healing/control/passive skills are not
     // modelled by the simulator, so ranking them would spend a point on a lie.
     if (level === 0) {
@@ -631,7 +631,11 @@ async function tick(g, state) {
 
   const best = targets.find((t) => t.win && !t.coolingDown);
   if (!best) {
+    // Say WHY. Three different barriers can produce this line and each needs a
+    // different fix, so the ranking goes to the log before giving up.
     log('no winnable target with current stats — resting');
+    log(`ranking: ${explainRanking(targets, hero)}`);
+    log(`hero: lv${hero.level} atk ${hero.atkDmg} armor ${hero.armor} magic ${hero.magicPower} hp ${hero.maxHp} skill ${hero.skill ? hero.skill.key : 'NONE'} | history: ${learning.summary() || 'empty'}`);
     await restAtHospital(g);
     return { rested: true };
   }
