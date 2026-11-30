@@ -360,8 +360,14 @@ async function spendSkillPoints(g, hero) {
     if (attr('can-upgrade') !== '1') continue;
     // Unlock ONLY direct damage skills. Healing/control/passive skills are not
     // modelled by the simulator, so ranking them would spend a point on a lie.
+    // The server sometimes mislabels a heal as "Daño", so exclude by NAME too:
+    // `forest_mend` was bought with 0g/d while every winnable target starved.
+    const desc = (attr('description') || '').toLowerCase();
+    const name = (attr('name') || '').toLowerCase();
+    const isHeal = /curaci|curar|heal|mend|renew|recover|regener|limpieza|vida/.test(type + ' ' + name + ' ' + desc);
     if (level === 0) {
       if (kind !== 'ACTIVA') continue;
+      if (isHeal) continue;
       if (!/daño|da\xf1o|damage/.test(type)) continue;
       if (!(next > 0)) continue;
     } else if (!(next > power)) {
@@ -374,7 +380,8 @@ async function spendSkillPoints(g, hero) {
       next,
       mana: Number(attr('mana') || 0),
       cd: Number(attr('cooldown') || 2),
-      burnRatio: burn ? Number(burn[1]) / 100 : 0
+      burnRatio: burn ? Number(burn[1]) / 100 : 0,
+      description: attr('description') || ''
     });
   }
   if (!cards.length) return { done: false, reason: 'nothing upgradable' };
@@ -383,7 +390,10 @@ async function spendSkillPoints(g, hero) {
     .map((c) => {
       const probe = {
         ...hero,
-        skill: { key: c.key, power: c.next, mana: c.mana, cd: c.cd, burnRatio: c.burnRatio }
+        skill: {
+          key: c.key, power: c.next, mana: c.mana, cd: c.cd, burnRatio: c.burnRatio,
+          stat: /Afinidad:\s*Inteligencia/i.test(c.description || '') ? 'magic' : 'attack'
+        }
       };
       const best = learning.apply(rankTargets(probe), probe).find((r) => r.win && !r.coolingDown);
       return { ...c, goldPerDay: best ? best.goldPerDay : 0 };

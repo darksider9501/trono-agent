@@ -104,7 +104,8 @@ const uuid = () => {
 function simulateFight({ enemy, me, maxActions = 60 }) {
   const basic = Math.max(1, me.atkDmg - enemy.def);
   const skillPower = me.skillPower || 0;
-  const skillBase = skillPower ? Math.round(me.atkDmg * skillPower) : 0;
+  const baseStat = me.skillAtk != null ? me.skillAtk : me.atkDmg;
+  const skillBase = skillPower ? Math.round(baseStat * skillPower) : 0;
   const skillHit = skillPower ? Math.max(1, skillBase - enemy.def) : 0;
   const burnTick = skillPower ? Math.max(1, Math.round((me.burnRatio || 0.26) * skillBase)) : 0;
 
@@ -212,7 +213,13 @@ async function readHero(g) {
     restingBuilding: (pv && pv.resting_building) || null,
     skillPoints: points,
     ranks,
-    skill: known && skillMeta ? { key: known, ...skillMeta } : null
+    // A druid's damage skills scale with magic_power, not attack_damage. With
+    // atk 9.67 and magic 99 the old model predicted 194 HP for Virex; the real
+    // stat makes it a 2-action, ~10 HP fight. Only Inteligencia skills get this
+    // base — physical skills keep using attack_damage.
+    skill: known && skillMeta
+      ? { key: known, ...skillMeta, stat: cardBlock(skillsPage.html, known) && /Afinidad:\s*Inteligencia/i.test(cardBlock(skillsPage.html, known)) ? 'magic' : 'attack' }
+      : null
   };
 }
 
@@ -244,10 +251,13 @@ function rankTargets(hero, enemies = ENCOUNTERS) {
   const STAMINA_PER_DAY = 240;
   const hpPerDay = hero.maxHp * 0.015 * 60 * 24;
   for (const enemy of Object.values(enemies)) {
+    // Inteligencia skills scale with magic_power, not attack_damage.
+    const skillStat = hero.skill && hero.skill.stat === 'magic' ? (hero.magicPower || hero.atkDmg) : hero.atkDmg;
     const sim = simulateFight({
       enemy,
       me: {
         atkDmg: hero.atkDmg,
+        skillAtk: skillStat,
         armor: hero.armor,
         // Combat always starts from the hero's full pool: judging a fight by the
         // current (regenerating) HP would call every target a loss.
